@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import path, re_path
 from quotations import views, api
+from quotations.uploads import upload_file
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -9,6 +10,7 @@ urlpatterns = [
     path("api/quotations/", api.quotation_collection, name="quotation_collection"),
     path("api/quotations/<str:quotation_id>/", api.quotation_detail, name="quotation_detail"),
     path("api/quotations/<str:quotation_id>/submit/", api.submit_quotation, name="submit_quotation"),
+    path("api/quotations/<str:quotation_id>/files/", upload_file),
 
     # Existing frontend screens served by Django templates
     path("", views.page, {"template_name": "dashboard.html"}, name="dashboard"),
@@ -28,3 +30,6 @@ urlpatterns = [
     path("company-profile/", views.page, {"template_name": "company_profile.html"}),
     path("settings/", views.page, {"template_name": "settings.html"}),
 ]
+from django.conf import settings
+from django.conf.urls.static import static
+urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

@@ -119,6 +119,15 @@
         q.signatureDataUrl = dataUrl;
         q.signatureMeta = meta;
       }
+      try {
+        const blob = await (await fetch(dataUrl)).blob();
+        const form = new FormData();
+        form.append('kind', fileType);
+        form.append('file', blob, meta.name);
+        await request('/quotations/' + encodeURIComponent(id) + '/files/', { method: 'POST', body: form });
+      } catch (err) {
+        alert('Upload failed: ' + err.message);
+      }
       return QuoteStore.upsertQuotation(q);
     },
 
