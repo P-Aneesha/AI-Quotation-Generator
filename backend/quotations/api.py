@@ -21,12 +21,37 @@ def parse_body(request):
     except (ValueError, UnicodeDecodeError):
         raise ValueError("Request body must be a valid JSON object.")
 
+def parse_optional_date(value):
+    if value is None or str(value).strip() == "":
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value).strip())
+    except ValueError:
+        raise ValueError("Date must be in YYYY-MM-DD format.")
+
+def date_iso(value):
+    if isinstance(value, date):
+        return value.isoformat()
+    return str(value) if value else ""
+
 def validate_and_calculate(data):
     errors = {}
     number = str(data.get("number") or data.get("id") or "").strip()
     client = data.get("client") or {}
     company = data.get("company") or {}
     items = data.get("items")
+    try:
+        issue_date = parse_optional_date(data.get("issueDate"))
+    except ValueError as exc:
+        errors["issueDate"] = str(exc)
+        issue_date = None
+    try:
+        valid_until = parse_optional_date(data.get("validUntil"))
+    except ValueError as exc:
+        errors["validUntil"] = str(exc)
+        valid_until = None
     if not number:
         errors["number"] = "Quotation number is required."
     if not isinstance(client, dict) or not str(client.get("name", "")).strip():
@@ -79,8 +104,8 @@ def validate_and_calculate(data):
         return None, {"currency": "Currency must be a 3-letter currency code."}
     result = {
         "number": number, "status": status,
-        "issue_date": data.get("issueDate") or None,
-        "valid_until": data.get("validUntil") or None,
+        "issue_date": issue_date,
+        "valid_until": valid_until,
         "currency": currency, "reference": str(data.get("reference", "")),
         "company": company, "client": client, "items": normalized,
         "payment_terms": str(data.get("paymentTerms", "")),
@@ -95,8 +120,8 @@ def validate_and_calculate(data):
 def serialize(q):
     return {
         "id": q.id, "number": q.number, "status": q.status,
-        "issueDate": q.issue_date.isoformat() if q.issue_date else "",
-        "validUntil": q.valid_until.isoformat() if q.valid_until else "",
+        "issueDate": date_iso(q.issue_date),
+        "validUntil": date_iso(q.valid_until),
         "currency": q.currency, "reference": q.reference,
         "company": q.company, "client": q.client, "items": q.items,
         "paymentTerms": q.payment_terms, "deliveryTimeline": q.delivery_timeline,
