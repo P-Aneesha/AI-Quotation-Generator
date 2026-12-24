@@ -9,12 +9,16 @@
   let activeQ = null;
   let zoomTemplateId = null;
 
-  function init() {
+  async function init() {
     AppUI.updateStepper(2);
+    await QuoteStore.ready;
     activeQ = QuoteStore.getActiveQuotation();
     if (!activeQ) {
-      activeQ = QuoteStore.createBlankQuotation();
-      QuoteStore.upsertQuotation(activeQ, { silent: true });
+      const grid = document.getElementById('templateGalleryGrid');
+      if (grid) {
+        grid.innerHTML = '<div class="col-12"><div class="empty-state"><h6 class="fw-bold text-dark">No quotation selected</h6><p class="small mb-3">Create a quotation first to preview layouts with your real data.</p><a href="/quotations/create/?new=1" class="btn btn-sm btn-primary-saas">Create Quotation</a></div></div>';
+      }
+      return;
     }
 
     populateQuoteSwitcher();
@@ -33,6 +37,7 @@
     }
 
     window.addEventListener('quotation:updated', function () {
+      if (!activeQ) return;
       activeQ = QuoteStore.getQuotation(activeQ.id) || QuoteStore.getActiveQuotation();
       renderGallery();
       updateLinks();
@@ -71,14 +76,18 @@
     if (contBtn) contBtn.href = '/quotations/branding/' + idQ;
   }
 
-  function selectTemplate(tplId) {
+  async function selectTemplate(tplId) {
     if (!activeQ) return;
-    activeQ.templateId = tplId;
-    QuoteStore.upsertQuotation(activeQ);
-    const tpl = QuoteStore.getTemplateById(tplId);
-    AppUI.toast(tpl.name + ' template applied to ' + activeQ.number + '.', 'success');
-    renderGallery();
-    updateLinks();
+    try {
+      activeQ.templateId = tplId;
+      activeQ = await QuoteStore.upsertQuotation(activeQ, { isDraft: activeQ.status === 'DRAFT' });
+      const tpl = QuoteStore.getTemplateById(tplId);
+      AppUI.toast(tpl.name + ' template applied to ' + activeQ.number + '.', 'success');
+      renderGallery();
+      updateLinks();
+    } catch (err) {
+      AppUI.toast(err.message || 'Could not apply template.', 'error');
+    }
   }
 
   function openZoom(tpl) {

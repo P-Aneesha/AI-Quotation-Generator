@@ -50,18 +50,23 @@
 
   let activeQ = null;
 
-  function init() {
+  async function init() {
     AppUI.updateStepper(4);
+    await QuoteStore.ready;
     activeQ = QuoteStore.getActiveQuotation();
     if (!activeQ) {
-      activeQ = QuoteStore.createBlankQuotation();
-      QuoteStore.upsertQuotation(activeQ, { silent: true });
+      const sheet = document.getElementById('a4DocumentSheet');
+      if (sheet) {
+        sheet.innerHTML = '<div class="p-5 text-center text-muted"><h5 class="fw-bold text-dark">No quotation selected</h5><p class="small mb-3">Create a quotation first to preview and export it.</p><a href="/quotations/create/?new=1" class="btn btn-primary-saas btn-sm">Create Quotation</a></div>';
+      }
+      return;
     }
 
     renderDocument();
     bindEvents();
 
     window.addEventListener('quotation:updated', function () {
+      if (!activeQ) return;
       const refreshed = QuoteStore.getQuotation(activeQ.id);
       if (refreshed) {
         activeQ = refreshed;
@@ -107,11 +112,15 @@
 
   function bindEvents() {
     document.querySelectorAll('#previewTplSwitch [data-tpl]').forEach(function (btn) {
-      btn.addEventListener('click', function () {
+      btn.addEventListener('click', async function () {
         const tplId = btn.getAttribute('data-tpl');
-        activeQ.templateId = tplId;
-        QuoteStore.upsertQuotation(activeQ);
-        AppUI.toast('Switched preview to ' + QuoteStore.getTemplateById(tplId).name + ' template.', 'info');
+        try {
+          activeQ.templateId = tplId;
+          activeQ = await QuoteStore.upsertQuotation(activeQ, { isDraft: activeQ.status === 'DRAFT' });
+          AppUI.toast('Switched preview to ' + QuoteStore.getTemplateById(tplId).name + ' template.', 'info');
+        } catch (err) {
+          AppUI.toast(err.message || 'Could not save template change.', 'error');
+        }
       });
     });
 
@@ -119,8 +128,22 @@
       window.print();
     });
 
-    document.getElementById('previewDownloadPdfBtn').addEventListener('click', function () {
+    document.getElementById('previewDownloadPdfBtn').addEventListener('click', async function () {
       const sheet = document.getElementById('a4DocumentSheet');
+      try {
+        const res = await fetch(QuotationAPI.getExportPdfUrl(activeQ.id), { credentials: 'same-origin' });
+        if (res.ok && (res.headers.get('content-type') || '').includes('application/pdf')) {
+          const blob = await res.blob();
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = (activeQ.number || 'quotation') + '.pdf';
+          a.click();
+          URL.revokeObjectURL(url);
+          AppUI.toast('PDF exported from server.', 'success');
+          return;
+        }
+      } catch (_) {}
       DemoPdfExporter.download(sheet, activeQ.number || 'quotation');
     });
 
@@ -131,17 +154,21 @@
       }
       const ok = await AppUI.confirm({
         title: 'Submit quotation?',
-        message: 'This will update ' + activeQ.number + ' status to SENT in the local demo store (future POST /api/quotations/{id}/submit/).',
+        message: 'This will update ' + activeQ.number + ' status to SENT in the database.',
         confirmText: 'Submit Now',
         variant: 'primary',
         btnClass: 'btn-success'
       });
       if (!ok) return;
-      const updated = await QuotationAPI.submitQuotation(activeQ.id);
-      if (updated) {
-        activeQ = updated;
-        renderDocument();
-        AppUI.toast(activeQ.number + ' has been submitted! Status updated to SENT.', 'success', 'Quotation Submitted');
+      try {
+        const updated = await QuotationAPI.submitQuotation(activeQ.id);
+        if (updated) {
+          activeQ = QuoteStore.cacheQuotation(updated, { source: 'status' });
+          renderDocument();
+          AppUI.toast(activeQ.number + ' has been submitted! Status updated to SENT.', 'success', 'Quotation Submitted');
+        }
+      } catch (err) {
+        AppUI.toast(err.message || 'Could not submit quotation.', 'error', 'Submission Failed');
       }
     });
   }

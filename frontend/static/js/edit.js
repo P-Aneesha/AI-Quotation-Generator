@@ -19,13 +19,14 @@
     return el ? el.value : '';
   }
 
-  function init() {
+  async function init() {
+    await QuoteStore.ready;
     const active = QuoteStore.getActiveQuotation();
     if (!active) {
       draft = QuoteStore.createBlankQuotation();
-      QuoteStore.upsertQuotation(draft, { silent: true });
     } else {
       draft = JSON.parse(JSON.stringify(active));
+      draft._isNew = false;
     }
 
     populateQuoteSwitcher();
@@ -37,10 +38,11 @@
 
     window.addEventListener('resize', scaleLivePreview);
     window.addEventListener('quotation:updated', function (e) {
-      if (e.detail && e.detail.source === 'ai') {
+      if (e.detail && e.detail.source === 'ai' && draft) {
         const refreshed = QuoteStore.getQuotation(draft.id);
         if (refreshed) {
           draft = JSON.parse(JSON.stringify(refreshed));
+          draft._isNew = false;
           populateFields();
           renderLineItems();
           updateLivePreview();
@@ -189,12 +191,19 @@
 
   async function saveChanges(silent) {
     syncFromFields();
-    const saved = await QuotationAPI.updateQuotation(draft.id, draft);
-    if (saved) {
-      draft = JSON.parse(JSON.stringify(saved));
-      setDirty(false);
-      document.getElementById('revisionNotice').classList.toggle('d-none', draft.status !== 'SENT' && draft.status !== 'ACCEPTED');
-      if (!silent) AppUI.toast('Changes saved to ' + draft.number + '.', 'success');
+    try {
+      const saved = await QuoteStore.upsertQuotation(draft, { isDraft: draft.status === 'DRAFT' });
+      if (saved) {
+        draft = JSON.parse(JSON.stringify(saved));
+        draft._isNew = false;
+        setDirty(false);
+        document.getElementById('revisionNotice').classList.toggle('d-none', draft.status !== 'SENT' && draft.status !== 'ACCEPTED');
+        if (!silent) AppUI.toast('Changes saved to database for ' + draft.number + '.', 'success');
+      }
+      return saved;
+    } catch (err) {
+      AppUI.toast(err.message || 'Could not save changes.', 'error', 'Save Failed');
+      return null;
     }
   }
 

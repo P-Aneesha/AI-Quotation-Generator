@@ -6,8 +6,8 @@
 (function () {
   'use strict';
 
-  const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'];
-  const MAX_BYTES = 2 * 1024 * 1024; // 2 MB for browser localStorage friendliness
+  const ALLOWED_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+  const MAX_BYTES = 2 * 1024 * 1024;
   let activeQ = null;
 
   function formatBytes(bytes) {
@@ -17,12 +17,14 @@
     return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
   }
 
-  function init() {
+  async function init() {
     AppUI.updateStepper(3);
+    await QuoteStore.ready;
     activeQ = QuoteStore.getActiveQuotation();
     if (!activeQ) {
-      activeQ = QuoteStore.createBlankQuotation();
-      QuoteStore.upsertQuotation(activeQ, { silent: true });
+      AppUI.toast('Create or select a quotation before uploading logo or signature.', 'warning');
+      window.location.replace('/quotations/create/?new=1');
+      return;
     }
 
     const numEl = document.getElementById('brandQuoteNum');
@@ -106,28 +108,35 @@
     });
 
     removeBtn.addEventListener('click', async function () {
-      if (kind === 'logo') {
-        activeQ.logoDataUrl = '';
-        activeQ.logoMeta = null;
-      } else {
-        activeQ.signatureDataUrl = '';
-        activeQ.signatureMeta = null;
+      const saveAsDefault = document.getElementById('saveAsCompanyDefault').checked;
+      try {
+        await QuotationAPI.deleteFile(activeQ.id, kind, saveAsDefault);
+        if (kind === 'logo') {
+          activeQ.logoDataUrl = '';
+          activeQ.logoMeta = null;
+        } else {
+          activeQ.signatureDataUrl = '';
+          activeQ.signatureMeta = null;
+        }
+        QuoteStore.cacheQuotation(activeQ);
+        if (saveAsDefault) {
+          const patch = kind === 'logo' ? { logoDataUrl: '', logoUrl: '' } : { signatureDataUrl: '', signatureUrl: '' };
+          QuoteStore.setCompanyProfileCache(patch);
+        }
+        errEl.textContent = '';
+        renderUI();
+        AppUI.toast((kind === 'logo' ? 'Company logo' : 'Authorised signature') + ' removed.', 'info');
+      } catch (err) {
+        errEl.textContent = err.message || 'Could not remove file.';
+        AppUI.toast(err.message || 'Could not remove file.', 'error');
       }
-      await QuotationAPI.uploadFile(activeQ.id, kind, '', null);
-      if (document.getElementById('saveAsCompanyDefault').checked) {
-        const patch = kind === 'logo' ? { logoDataUrl: '', logoMeta: null } : { signatureDataUrl: '', signatureMeta: null };
-        QuoteStore.saveCompanyProfile(patch);
-      }
-      errEl.textContent = '';
-      renderUI();
-      AppUI.toast((kind === 'logo' ? 'Company logo' : 'Authorised signature') + ' removed.', 'info');
     });
   }
 
-  function handleFile(kind, file, errEl) {
+  async function handleFile(kind, file, errEl) {
     errEl.textContent = '';
     if (!ALLOWED_TYPES.includes(file.type)) {
-      errEl.textContent = 'Unsupported file type. Please upload a PNG, JPG, WEBP, or SVG image.';
+      errEl.textContent = 'Unsupported file type. Please upload a PNG, JPG, GIF, or WEBP image.';
       AppUI.toast('Invalid image format.', 'error');
       return;
     }
@@ -137,29 +146,29 @@
       return;
     }
 
-    const reader = new FileReader();
-    reader.onload = async function (evt) {
-      const dataUrl = evt.target.result;
-      const meta = { name: file.name, size: file.size, type: file.type };
+    const saveAsDefault = document.getElementById('saveAsCompanyDefault').checked;
+    try {
+      const resp = await QuotationAPI.uploadFile(activeQ.id, kind, file, saveAsDefault);
+      const url = resp && resp.url ? resp.url : '';
+      const meta = (resp && resp.meta) || { name: file.name, size: file.size, type: file.type };
       if (kind === 'logo') {
-        activeQ.logoDataUrl = dataUrl;
+        activeQ.logoDataUrl = url;
         activeQ.logoMeta = meta;
       } else {
-        activeQ.signatureDataUrl = dataUrl;
+        activeQ.signatureDataUrl = url;
         activeQ.signatureMeta = meta;
       }
-      await QuotationAPI.uploadFile(activeQ.id, kind, dataUrl, meta);
-
-      if (document.getElementById('saveAsCompanyDefault').checked) {
-        const patch = kind === 'logo'
-          ? { logoDataUrl: dataUrl, logoMeta: meta }
-          : { signatureDataUrl: dataUrl, signatureMeta: meta };
-        QuoteStore.saveCompanyProfile(patch);
+      QuoteStore.cacheQuotation(activeQ);
+      if (saveAsDefault) {
+        const patch = kind === 'logo' ? { logoDataUrl: url, logoUrl: url } : { signatureDataUrl: url, signatureUrl: url };
+        QuoteStore.setCompanyProfileCache(patch);
       }
       renderUI();
-      AppUI.toast((kind === 'logo' ? 'Company logo' : 'Authorised signature') + ' uploaded!', 'success');
-    };
-    reader.readAsDataURL(file);
+      AppUI.toast((kind === 'logo' ? 'Company logo' : 'Authorised signature') + ' uploaded to server!', 'success');
+    } catch (err) {
+      errEl.textContent = err.message || 'Upload failed.';
+      AppUI.toast(err.message || 'Upload failed.', 'error');
+    }
   }
 
   function renderWarnings() {

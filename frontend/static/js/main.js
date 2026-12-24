@@ -139,7 +139,8 @@
 
     // Profile info
     const cp = QuoteStore.getCompanyProfile();
-    const name = cp.userName || 'Aarav Mehta';
+    const user = QuoteStore.getUser() || {};
+    const name = user.name || cp.userName || 'Workspace Owner';
     const initials = QuoteStore.getInitials(name);
     ['sidebarUserName', 'navbarUserName'].forEach(function (id) {
       const el = document.getElementById(id);
@@ -150,9 +151,9 @@
       if (el) el.textContent = initials;
     });
     const roleEl = document.getElementById('sidebarUserRole');
-    if (roleEl) roleEl.textContent = cp.userRole || 'Sales Director';
+    if (roleEl) roleEl.textContent = cp.userRole || 'Workspace Owner';
     const emailEl = document.getElementById('navbarUserEmail');
-    if (emailEl) emailEl.textContent = cp.userEmail || cp.email || '';
+    if (emailEl) emailEl.textContent = user.email || cp.userEmail || cp.email || '';
 
 
     // Notifications
@@ -221,28 +222,21 @@
     // Mark all notifications read
     const markAllBtn = document.getElementById('markAllReadBtn');
     if (markAllBtn) {
-      markAllBtn.addEventListener('click', function (e) {
+      markAllBtn.addEventListener('click', async function (e) {
         e.stopPropagation();
-        QuoteStore.markAllNotificationsRead();
-        toast('All notifications marked as read.', 'info');
+        try {
+          await QuoteStore.markAllNotificationsRead();
+          toast('All notifications marked as read.', 'info');
+        } catch (err) {
+          toast(err.message || 'Could not update notifications.', 'error');
+        }
       });
     }
 
-    // Sidebar Reset Demo Data
+    // Sidebar Reset Demo Data (disabled in live database mode)
     const resetBtn = document.getElementById('sidebarResetDemoBtn');
     if (resetBtn) {
-      resetBtn.addEventListener('click', async function () {
-        const ok = await confirmDialog({
-          title: 'Reset demo data?',
-          message: 'This restores all sample quotations, clients, and company defaults to their initial state.',
-          confirmText: 'Reset Data'
-        });
-        if (ok) {
-          QuoteStore.resetDemoData();
-          toast('Sample demo data has been restored.', 'success');
-          setTimeout(function () { window.location.reload(); }, 450);
-        }
-      });
+      resetBtn.classList.add('d-none');
     }
 
     // Global search input
@@ -277,6 +271,9 @@
   document.addEventListener('DOMContentLoaded', function () {
     updateSidebarAndNavbar();
     initShellEvents();
+    if (window.QuoteStore && QuoteStore.ready) {
+      QuoteStore.ready.then(updateSidebarAndNavbar);
+    }
   });
 
   window.AppUI = {

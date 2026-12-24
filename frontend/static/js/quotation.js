@@ -9,8 +9,9 @@
   let currentQuotation = null;
   let dragSrcIndex = null;
 
-  function init() {
+  async function init() {
     AppUI.updateStepper(1);
+    await QuoteStore.ready;
 
     const params = new URLSearchParams(window.location.search);
     const isNew = params.get('new') === '1';
@@ -19,6 +20,7 @@
 
     if (idParam && QuoteStore.getQuotation(idParam)) {
       currentQuotation = JSON.parse(JSON.stringify(QuoteStore.getQuotation(idParam)));
+      currentQuotation._isNew = false;
       QuoteStore.setActiveQuotationId(currentQuotation.id);
     } else if (isNew || clientParam) {
       let preClient = null;
@@ -29,6 +31,7 @@
     } else {
       const active = QuoteStore.getActiveQuotation();
       currentQuotation = active ? JSON.parse(JSON.stringify(active)) : QuoteStore.createBlankQuotation();
+      if (active) currentQuotation._isNew = false;
     }
 
     populateClientSelect();
@@ -38,10 +41,11 @@
 
     window.addEventListener('quotation:updated', function (e) {
       // Sync live when AI assistant edits the quotation
-      if (e.detail && e.detail.source === 'ai') {
+      if (e.detail && e.detail.source === 'ai' && currentQuotation) {
         const refreshed = QuoteStore.getQuotation(currentQuotation.id);
         if (refreshed) {
           currentQuotation = JSON.parse(JSON.stringify(refreshed));
+          currentQuotation._isNew = false;
           populateForm();
           recalcSummary();
         }
@@ -165,6 +169,11 @@
           '</td>' +
           '<td>' +
             '<input type="text" required class="form-control form-control-sm item-field" data-field="description" data-index="' + idx + '" value="' + esc(it.description) + '" placeholder="Describe product or service...">' +
+            (it.priceSource === 'ai_estimate'
+              ? '<div class="small text-warning-emphasis mt-1" style="font-size:10.5px;"><i class="bi bi-exclamation-circle me-1"></i>AI Estimate (unverified — please review price)</div>'
+              : (it.priceSource === 'needs_confirmation'
+                ? '<div class="small text-primary mt-1" style="font-size:10.5px;"><i class="bi bi-pencil me-1"></i>Enter confirmed unit price</div>'
+                : '')) +
           '</td>' +
           '<td>' +
             '<input type="number" class="form-control form-control-sm text-center tabular-nums item-field" data-field="quantity" data-index="' + idx + '" value="' + (it.quantity ?? 1) + '" min="0.001" required step="any">' +
@@ -358,26 +367,30 @@
     return valid;
   }
 
-  async function saveDraft(silent) {
+  async function saveDraft(silent, opts) {
     readFormIntoModel();
-    const saved = await QuotationAPI.createQuotation(currentQuotation);
-    if (saved) {
-      currentQuotation.id = saved.id;
-      const indicator = document.getElementById('draftSavedIndicator');
-      if (indicator) {
-        indicator.innerHTML = '<i class="bi bi-check-circle-fill me-1 text-success"></i>Saved at ' +
-          new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const isDraft = !(opts && opts.strict);
+    try {
+      const saved = await QuoteStore.upsertQuotation(currentQuotation, { isDraft: isDraft });
+      if (saved) {
+        currentQuotation = JSON.parse(JSON.stringify(saved));
+        currentQuotation._isNew = false;
+        const indicator = document.getElementById('draftSavedIndicator');
+        if (indicator) {
+          indicator.innerHTML = '<i class="bi bi-check-circle-fill me-1 text-success"></i>Saved to DB at ' +
+            new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+        if (!silent) AppUI.toast('Draft ' + saved.number + ' saved to database.', 'success');
       }
-      if (!silent) AppUI.toast('Draft ' + saved.number + ' saved locally.', 'success');
+      return saved;
+    } catch (err) {
+      AppUI.toast(err.message || 'Could not save quotation.', 'error', 'Save Error');
+      return null;
     }
-    return saved;
   }
 
-  const TERMS_LIBRARY_KEY = 'quoteflow_terms_library_v1';
-
   function getTermsLibrary() {
-    try { const data = JSON.parse(localStorage.getItem(TERMS_LIBRARY_KEY) || '[]'); return Array.isArray(data) ? data : []; }
-    catch (_) { return []; }
+    return QuoteStore.getTermsLibrary();
   }
 
   function renderTermsLibrary() {
@@ -428,16 +441,18 @@
     });
 
     renderTermsLibrary();
-    document.getElementById('saveTermsBtn').addEventListener('click', function () {
+    document.getElementById('saveTermsBtn').addEventListener('click', async function () {
       const content = getVal('termsConditions').trim();
       if (!content) { AppUI.toast('Enter terms and conditions before saving them.', 'warning'); return; }
       const name = window.prompt('Name these reusable terms:', 'Standard Terms');
       if (!name || !name.trim()) return;
-      const entries = getTermsLibrary();
-      entries.push({ id: QuoteStore.uid('terms'), name: name.trim(), content: content, updatedAt: new Date().toISOString() });
-      localStorage.setItem(TERMS_LIBRARY_KEY, JSON.stringify(entries));
-      renderTermsLibrary();
-      AppUI.toast('Terms saved to your reusable library.', 'success');
+      try {
+        await QuoteStore.saveTermSnippet(name.trim(), content);
+        renderTermsLibrary();
+        AppUI.toast('Terms saved to your reusable database library.', 'success');
+      } catch (err) {
+        AppUI.toast(err.message || 'Could not save terms.', 'error');
+      }
     });
     document.getElementById('loadTermsBtn').addEventListener('click', function () {
       const id = document.getElementById('termsLibrarySelect').value;
@@ -474,15 +489,99 @@
     });
 
     document.getElementById('formOpenAiBtn').addEventListener('click', async function () {
-      // Save current edits first so AI operates on latest form state
-      await saveDraft(true);
-      if (window.QuoteAIChat) window.QuoteAIChat.open();
+      const saved = await saveDraft(true);
+      if (saved && window.QuoteAIChat) {
+        window.QuoteAIChat.open();
+      } else if (!saved && window.QuoteAIChat) {
+        window.QuoteAIChat.open();
+      }
     });
+
+    const aiGenForm = document.getElementById('aiGenerateForm');
+    if (aiGenForm) {
+      aiGenForm.addEventListener('submit', async function (e) {
+        e.preventDefault();
+        const reqEl = document.getElementById('aiRequirementsInput');
+        const estEl = document.getElementById('aiAllowEstimatesCheck');
+        const errEl = document.getElementById('aiGenerateError');
+        const fbEl = document.getElementById('aiGenerateFeedback');
+        const submitBtn = document.getElementById('aiGenerateSubmitBtn');
+
+        const requirements = (reqEl.value || '').trim();
+        if (!requirements) return;
+
+        errEl.classList.add('d-none');
+        fbEl.classList.add('d-none');
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span>Generating...';
+
+        try {
+          const resp = await QuotationAPI.generateQuotation(requirements, {
+            allowEstimates: !!(estEl && estEl.checked),
+            saveDraft: false
+          });
+
+          if (!resp.ready || !resp.draft || !Array.isArray(resp.draft.items) || !resp.draft.items.length) {
+            let msg = resp.reply || 'More information is needed before creating line items.';
+            if (Array.isArray(resp.followUpQuestions) && resp.followUpQuestions.length) {
+              msg += '\n• ' + resp.followUpQuestions.join('\n• ');
+            }
+            fbEl.innerHTML = QuoteStore.escapeHtml(msg).replace(/\n/g, '<br>');
+            fbEl.classList.remove('d-none');
+            return;
+          }
+
+          const d = resp.draft;
+          currentQuotation = Object.assign({}, currentQuotation, {
+            currency: d.currency || currentQuotation.currency,
+            templateId: d.templateId || currentQuotation.templateId,
+            reference: d.reference || currentQuotation.reference,
+            client: Object.assign({}, currentQuotation.client, d.client || {}),
+            items: d.items.map(function (it) {
+              return {
+                id: it.id || QuoteStore.uid('li'),
+                description: it.description || '',
+                quantity: Number(it.quantity) || 1,
+                unitPrice: Number(it.unitPrice) || 0,
+                discountPct: Number(it.discountPct) || 0,
+                taxPct: Number(it.taxPct) || 0,
+                priceSource: it.priceSource || 'needs_confirmation'
+              };
+            }),
+            paymentTerms: d.paymentTerms || currentQuotation.paymentTerms,
+            deliveryTimeline: d.deliveryTimeline || currentQuotation.deliveryTimeline,
+            notes: d.notes || currentQuotation.notes,
+            terms: d.terms || currentQuotation.terms
+          });
+
+          populateForm();
+          recalcSummary();
+
+          const modalEl = document.getElementById('aiGenerateModal');
+          if (modalEl && typeof bootstrap !== 'undefined') {
+            const modal = bootstrap.Modal.getInstance(modalEl);
+            if (modal) modal.hide();
+          }
+
+          if (resp.containsPriceEstimates) {
+            AppUI.toast('Draft filled with unverified AI price estimates. Review every price before saving or sending.', 'warning', 'AI Draft Ready');
+          } else {
+            AppUI.toast(resp.reply || 'AI quotation draft loaded into the form.', 'success', 'AI Draft Ready');
+          }
+        } catch (err) {
+          errEl.textContent = err.message || 'Could not generate quotation draft.';
+          errEl.classList.remove('d-none');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.innerHTML = '<i class="bi bi-magic me-1"></i> Generate Draft';
+        }
+      });
+    }
 
     document.getElementById('quotationForm').addEventListener('submit', async function (e) {
       e.preventDefault();
       if (!validateForm()) return;
-      const saved = await saveDraft(true);
+      const saved = await saveDraft(true, { strict: true });
       if (saved) {
         window.location.href = '/quotations/templates/?id=' + encodeURIComponent(saved.id);
       }

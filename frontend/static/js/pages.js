@@ -79,8 +79,12 @@
             confirmText: 'Delete'
           });
           if (ok) {
-            QuoteStore.deleteClient(id);
-            AppUI.toast('Client removed.', 'info');
+            try {
+              await QuoteStore.deleteClient(id);
+              AppUI.toast('Client removed from database.', 'info');
+            } catch (err) {
+              AppUI.toast(err.message || 'Could not remove client.', 'error');
+            }
           }
         });
       });
@@ -93,7 +97,7 @@
       bsModal.show();
     });
 
-    document.getElementById('clientForm').addEventListener('submit', function (e) {
+    document.getElementById('clientForm').addEventListener('submit', async function (e) {
       e.preventDefault();
       const client = {
         id: document.getElementById('cliId').value || undefined,
@@ -103,9 +107,13 @@
         email: document.getElementById('cliEmail').value.trim(),
         address: document.getElementById('cliAddress').value.trim()
       };
-      QuoteStore.saveClient(client);
-      bsModal.hide();
-      AppUI.toast('Client "' + client.name + '" saved.', 'success');
+      try {
+        await QuoteStore.saveClient(client);
+        bsModal.hide();
+        AppUI.toast('Client "' + client.name + '" saved to database.', 'success');
+      } catch (err) {
+        AppUI.toast(err.message || 'Could not save client.', 'error');
+      }
     });
 
     document.getElementById('clientSearchInput').addEventListener('input', function () {
@@ -135,7 +143,7 @@
       if (el) el.value = cp[map[id]] !== undefined && cp[map[id]] !== null ? cp[map[id]] : '';
     });
 
-    function save() {
+    async function save() {
       const form = document.getElementById('companyProfileForm');
       if (form && !form.reportValidity()) return;
       const updated = {};
@@ -144,8 +152,12 @@
         if (!el) return;
         updated[map[id]] = el.type === 'number' ? Number(el.value) || 0 : el.value.trim();
       });
-      QuoteStore.saveCompanyProfile(updated);
-      AppUI.toast('Company profile saved! New quotations will prefill these defaults.', 'success');
+      try {
+        await QuoteStore.saveCompanyProfile(updated);
+        AppUI.toast('Company profile saved to database! New quotations will prefill these defaults.', 'success');
+      } catch (err) {
+        AppUI.toast(err.message || 'Could not save company profile.', 'error');
+      }
     }
 
     document.getElementById('saveCompanyTopBtn').addEventListener('click', save);
@@ -164,14 +176,18 @@
     document.getElementById('setAutoSave').checked = s.autoSaveDrafts !== false;
     document.getElementById('setNextPreview').textContent = QuoteStore.generateNextNumber();
 
-    document.getElementById('settingsForm').addEventListener('submit', function (e) {
+    document.getElementById('settingsForm').addEventListener('submit', async function (e) {
       e.preventDefault();
-      QuoteStore.saveSettings({
-        numberPrefix: document.getElementById('setPrefix').value.trim() || 'QT-2026-',
-        autoSaveDrafts: document.getElementById('setAutoSave').checked
-      });
-      document.getElementById('setNextPreview').textContent = QuoteStore.generateNextNumber();
-      AppUI.toast('Workspace preferences updated.', 'success');
+      try {
+        await QuoteStore.saveSettings({
+          numberPrefix: document.getElementById('setPrefix').value.trim() || 'QT-2026-',
+          autoSaveDrafts: document.getElementById('setAutoSave').checked
+        });
+        document.getElementById('setNextPreview').textContent = QuoteStore.generateNextNumber();
+        AppUI.toast('Workspace preferences saved to database.', 'success');
+      } catch (err) {
+        AppUI.toast(err.message || 'Could not update settings.', 'error');
+      }
     });
 
     document.getElementById('exportJsonBtn').addEventListener('click', function () {
@@ -180,28 +196,20 @@
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'quoteflow-demo-backup.json';
+      a.download = 'quoteflow-workspace-backup.json';
       a.click();
       URL.revokeObjectURL(url);
-      AppUI.toast('Demo JSON backup downloaded.', 'success');
+      AppUI.toast('Workspace JSON backup downloaded.', 'success');
     });
 
-    document.getElementById('settingsResetBtn').addEventListener('click', async function () {
-      const ok = await AppUI.confirm({
-        title: 'Reset all demo data?',
-        message: 'This clears local changes and restores the default sample quotations and clients.',
-        confirmText: 'Reset Now'
-      });
-      if (ok) {
-        QuoteStore.resetDemoData();
-        AppUI.toast('Demo data restored to defaults.', 'success');
-        document.getElementById('setNextPreview').textContent = QuoteStore.generateNextNumber();
-      }
-    });
-
+    const resetBtn = document.getElementById('settingsResetBtn');
+    if (resetBtn) {
+      resetBtn.classList.add('d-none');
+    }
   }
 
-  document.addEventListener('DOMContentLoaded', function () {
+  document.addEventListener('DOMContentLoaded', async function () {
+    await QuoteStore.ready;
     if (page === 'clients') initClients();
     else if (page === 'company') initCompany();
     else if (page === 'settings') initSettings();

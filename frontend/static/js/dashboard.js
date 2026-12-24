@@ -78,7 +78,7 @@
     }
 
     window.addEventListener('quotation:updated', render);
-    render();
+    QuoteStore.ready.then(render);
   }
 
   function getFiltered() {
@@ -115,7 +115,9 @@
     const stats = QuoteStore.getStats();
     const cp = QuoteStore.getCompanyProfile();
     const welcomeEl = document.getElementById('welcomeUserFirst');
-    if (welcomeEl && cp.userName) welcomeEl.textContent = cp.userName.split(' ')[0];
+    const user = QuoteStore.getUser() || {};
+    const displayName = user.name || cp.userName || '';
+    if (welcomeEl && displayName) welcomeEl.textContent = displayName.split(' ')[0];
 
     const setTxt = function (id, val) {
       const el = document.getElementById(id);
@@ -201,23 +203,27 @@
         e.preventDefault();
         const action = btn.getAttribute('data-action');
         const id = btn.getAttribute('data-id');
-        if (action === 'duplicate') {
-          const copy = QuoteStore.duplicateQuotation(id);
-          if (copy) AppUI.toast('Duplicated as ' + copy.number + ' (Draft).', 'success');
-        } else if (action === 'status') {
-          const newStatus = btn.getAttribute('data-status');
-          QuoteStore.setQuotationStatus(id, newStatus);
-          AppUI.toast('Quotation ' + id + ' marked as ' + newStatus + '.', 'success');
-        } else if (action === 'delete') {
-          const ok = await AppUI.confirm({
-            title: 'Delete quotation?',
-            message: 'Are you sure you want to permanently remove ' + id + ' from local demo storage?',
-            confirmText: 'Delete'
-          });
-          if (ok) {
-            QuoteStore.deleteQuotation(id);
-            AppUI.toast('Quotation ' + id + ' deleted.', 'info');
+        try {
+          if (action === 'duplicate') {
+            const copy = await QuoteStore.duplicateQuotation(id);
+            if (copy) AppUI.toast('Duplicated as ' + copy.number + ' (Draft).', 'success');
+          } else if (action === 'status') {
+            const newStatus = btn.getAttribute('data-status');
+            await QuoteStore.setQuotationStatus(id, newStatus);
+            AppUI.toast('Quotation ' + id + ' marked as ' + newStatus + '.', 'success');
+          } else if (action === 'delete') {
+            const ok = await AppUI.confirm({
+              title: 'Delete quotation?',
+              message: 'Are you sure you want to permanently delete ' + id + ' from the database?',
+              confirmText: 'Delete'
+            });
+            if (ok) {
+              await QuoteStore.deleteQuotation(id);
+              AppUI.toast('Quotation ' + id + ' deleted.', 'info');
+            }
           }
+        } catch (err) {
+          AppUI.toast(err.message || 'Action failed.', 'error');
         }
       });
     });
