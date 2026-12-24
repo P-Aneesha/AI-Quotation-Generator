@@ -13,7 +13,7 @@
         <div class="fw-bold" style="font-size:14.5px;color:var(--text-primary);line-height:1.15;">QuoteFlow AI Assistant</div>
         <div class="d-flex align-items-center gap-1" style="font-size:11.5px;color:var(--text-muted);">
           <span class="d-inline-block rounded-circle" style="width:6px;height:6px;background:#7c3aed;"></span>
-          <span id="aiActiveQuoteLabel">Ready • Local AI Assistant</span>
+          <span id="aiActiveQuoteLabel">Connecting to Groq AI...</span>
         </div>
       </div>
     </div>
@@ -27,10 +27,10 @@
     </div>
   </div>
 
-  <!-- Honest Demo Disclaimer -->
+  <!-- Live Backend Status Notice -->
   <div class="ai-context-bar">
-    <i class="bi bi-info-circle-fill flex-shrink-0"></i>
-    <span><strong>Local Assistant Mode:</strong> Supported quotation edits apply instantly and save in this browser. Real Groq AI runs server-side via <code class="font-mono-code">POST /api/quotations/{id}/chat/</code>.</span>
+    <i class="bi bi-shield-check flex-shrink-0"></i>
+    <span><strong>Powered by Groq AI:</strong> All requests run securely on the Django backend and validated changes persist in PostgreSQL.</span>
   </div>
 
   <!-- Chat Messages Stream -->
@@ -38,12 +38,11 @@
 
   <!-- Suggested Prompt Chips -->
   <div class="ai-chips" id="aiChips">
-    <button type="button" class="ai-chip" data-prompt="Add 10% discount to line 2">Add 10% discount to line 2</button>
-    <button type="button" class="ai-chip" data-prompt="Change currency to EUR">Change currency to EUR</button>
-    <button type="button" class="ai-chip" data-prompt="Add a new line item">Add a new line item</button>
-    <button type="button" class="ai-chip" data-prompt="Update the client name to Vertex Global">Update client name</button>
-    <button type="button" class="ai-chip" data-prompt="Change payment terms to 50% upfront, 50% on delivery">Change payment terms</button>
-    <button type="button" class="ai-chip" data-prompt="Remove line item 2">Remove line item 2</button>
+    <button type="button" class="ai-chip" data-prompt="Summarize this quotation and highlight anything missing">Summarize &amp; check missing info</button>
+    <button type="button" class="ai-chip" data-prompt="Improve the professionalism of the line item descriptions and notes">Improve wording</button>
+    <button type="button" class="ai-chip" data-prompt="Suggest practical improvements for this quotation">Suggest improvements</button>
+    <button type="button" class="ai-chip" data-prompt="Change currency to INR">Change currency to INR</button>
+    <button type="button" class="ai-chip" data-prompt="Set payment terms to 50% upfront upon acceptance and 50% on delivery">Update payment terms</button>
     <button type="button" class="ai-chip" data-prompt="Switch template to Bold">Switch to Bold template</button>
   </div>
 
@@ -53,7 +52,7 @@
       class="form-control"
       id="aiChatInput"
       rows="1"
-      placeholder="Ask AI to edit this quotation..."
+      placeholder="Ask AI to review, improve, or edit this quotation..."
       style="resize:none;max-height:110px;border-radius:10px;"
       aria-label="Message AI Assistant"
     ></textarea>

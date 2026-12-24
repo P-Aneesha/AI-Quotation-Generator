@@ -1,25 +1,14 @@
 /**
- * QuoteFlow AI — Django 5 & DRF API Adapter Layer
+ * QuoteFlow AI — Live Django 5 API Adapter Layer
  * ----------------------------------------------------------------------------
- * Future backend endpoints supported:
- *   POST   /api/quotations/
- *   GET    /api/quotations/{id}/
- *   PUT    /api/quotations/{id}/
- *   POST   /api/quotations/{id}/submit/
- *   POST   /api/quotations/{id}/chat/
- *   GET    /api/quotations/{id}/chat/
- *   GET    /api/quotations/{id}/export/
- *   POST   /api/quotations/{id}/files/
- *   GET    /api/templates/
- *
- * SECURITY NOTE: Never place Groq or LLM API keys in frontend JavaScript.
- * Set API_CONFIG.useMock = false when connecting the live Django REST backend.
+ * Communicates directly with the Django backend backed by Neon PostgreSQL
+ * and server-side Groq AI. No API keys or mock data live in the browser.
  */
 (function (window) {
   'use strict';
 
   const API_CONFIG = {
-    useMock: true,
+    useMock: false,
     baseUrl: '/api'
   };
 
@@ -29,134 +18,212 @@
   }
 
   async function request(path, options) {
-    const opts = Object.assign({ headers: {} }, options || {});
+    const opts = Object.assign({ method: 'GET', credentials: 'same-origin', headers: {} }, options || {});
     opts.headers = Object.assign({
       'Accept': 'application/json',
       'X-CSRFToken': getCsrfToken()
     }, opts.headers);
+
     if (opts.body && !(opts.body instanceof FormData)) {
       opts.headers['Content-Type'] = 'application/json';
       opts.body = typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body);
     }
+
     const res = await fetch(API_CONFIG.baseUrl + path, opts);
-    if (!res.ok) {
-      throw new Error('API request failed (' + res.status + '): ' + path);
-    }
+    if (res.status === 204) return null;
+
     const ct = res.headers.get('content-type') || '';
-    return ct.includes('application/json') ? res.json() : res;
+    const data = ct.includes('application/json') ? await res.json().catch(function () { return null; }) : null;
+
+    if (!res.ok) {
+      let msg = (data && data.detail) ? data.detail : '';
+      if (!msg && data && data.errors) {
+        msg = Object.keys(data.errors).map(function (k) { return data.errors[k]; }).join(' ');
+      }
+      if (!msg) msg = 'Request failed (' + res.status + '): ' + path;
+      const err = new Error(msg);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
+
+    return data !== null ? data : res;
   }
 
   const ENDPOINT_REGISTRY = [
-    { method: 'POST', path: '/api/quotations/', purpose: 'Create a new draft quotation' },
-    { method: 'GET', path: '/api/quotations/{id}/', purpose: 'Retrieve quotation details & line items' },
-    { method: 'PUT', path: '/api/quotations/{id}/', purpose: 'Update quotation (draft or post-submission)' },
-    { method: 'POST', path: '/api/quotations/{id}/submit/', purpose: 'Submit quotation and transition status to SENT' },
-    { method: 'POST', path: '/api/quotations/{id}/chat/', purpose: 'Send prompt to server-side Groq AI editor' },
-    { method: 'GET', path: '/api/quotations/{id}/chat/', purpose: 'Fetch persisted AI chat history for quotation' },
-    { method: 'GET', path: '/api/quotations/{id}/export/', purpose: 'Generate authoritative server-side A4 PDF' },
-    { method: 'POST', path: '/api/quotations/{id}/files/', purpose: 'Upload company logo or authorised signature' },
+    { method: 'POST', path: '/api/auth/register/', purpose: 'Create a real user account in PostgreSQL' },
+    { method: 'POST', path: '/api/auth/login/', purpose: 'Authenticate with Django session cookie' },
+    { method: 'POST', path: '/api/auth/logout/', purpose: 'End current server session' },
+    { method: 'GET', path: '/api/workspace/', purpose: 'Load authenticated workspace from Neon PostgreSQL' },
+    { method: 'GET/PUT', path: '/api/company-profile/', purpose: 'Read or update company profile and defaults' },
+    { method: 'GET/POST', path: '/api/clients/', purpose: 'List or create saved clients' },
+    { method: 'PUT/DELETE', path: '/api/clients/{id}/', purpose: 'Update or delete a saved client' },
+    { method: 'GET/POST', path: '/api/quotations/', purpose: 'List or create quotations' },
+    { method: 'GET/PUT/DELETE', path: '/api/quotations/{id}/', purpose: 'Read, update, or delete a quotation' },
+    { method: 'POST', path: '/api/quotations/{id}/submit/', purpose: 'Submit draft quotation (status → SENT)' },
+    { method: 'POST', path: '/api/quotations/{id}/status/', purpose: 'Change quotation status' },
+    { method: 'POST', path: '/api/quotations/{id}/duplicate/', purpose: 'Duplicate an existing quotation' },
+    { method: 'GET', path: '/api/quotations/{id}/history/', purpose: 'Fetch quotation revision history' },
+    { method: 'GET/POST/DELETE', path: '/api/quotations/{id}/chat/', purpose: 'Real Groq AI chat & persisted messages' },
+    { method: 'GET/POST/DELETE', path: '/api/ai/chat/', purpose: 'General Groq AI assistant chat' },
+    { method: 'POST', path: '/api/ai/generate-quotation/', purpose: 'Generate structured draft quotation via Groq AI' },
+    { method: 'GET', path: '/api/quotations/{id}/export/', purpose: 'Generate server-side A4 PDF' },
+    { method: 'POST/DELETE', path: '/api/quotations/{id}/files/', purpose: 'Upload or remove company logo / signature' },
     { method: 'GET', path: '/api/templates/', purpose: 'List available quotation layout templates' }
   ];
 
   const QuotationAPI = {
     config: API_CONFIG,
     endpoints: ENDPOINT_REGISTRY,
+    request: request,
 
-    /** POST /api/quotations/ */
-    async createQuotation(payload) {
-      if (API_CONFIG.useMock) {
-        return QuoteStore.upsertQuotation(payload);
-      }
+    // Auth
+    register(payload) {
+      return request('/auth/register/', { method: 'POST', body: payload });
+    },
+    login(payload) {
+      return request('/auth/login/', { method: 'POST', body: payload });
+    },
+    logout() {
+      return request('/auth/logout/', { method: 'POST' });
+    },
+    me() {
+      return request('/auth/me/', { method: 'GET' });
+    },
+
+    // Workspace & settings
+    getWorkspace() {
+      return request('/workspace/', { method: 'GET' });
+    },
+    getCompanyProfile() {
+      return request('/company-profile/', { method: 'GET' });
+    },
+    saveCompanyProfile(payload) {
+      return request('/company-profile/', { method: 'PUT', body: payload });
+    },
+
+    // Clients
+    getClients() {
+      return request('/clients/', { method: 'GET' });
+    },
+    createClient(payload) {
+      return request('/clients/', { method: 'POST', body: payload });
+    },
+    updateClient(id, payload) {
+      return request('/clients/' + encodeURIComponent(id) + '/', { method: 'PUT', body: payload });
+    },
+    deleteClient(id) {
+      return request('/clients/' + encodeURIComponent(id) + '/', { method: 'DELETE' });
+    },
+
+    // Terms snippets
+    getTerms() {
+      return request('/terms/', { method: 'GET' });
+    },
+    saveTerm(payload) {
+      return request('/terms/', { method: 'POST', body: payload });
+    },
+    deleteTerm(id) {
+      return request('/terms/' + encodeURIComponent(id) + '/', { method: 'DELETE' });
+    },
+
+    // Notifications
+    markAllNotificationsRead() {
+      return request('/notifications/read-all/', { method: 'POST' });
+    },
+
+    // Quotations
+    getQuotations() {
+      return request('/quotations/', { method: 'GET' });
+    },
+    createQuotation(payload) {
       return request('/quotations/', { method: 'POST', body: payload });
     },
-
-    /** GET /api/quotations/{id}/ */
-    async getQuotation(id) {
-      if (API_CONFIG.useMock) {
-        return QuoteStore.getQuotation(id);
-      }
+    getQuotation(id) {
       return request('/quotations/' + encodeURIComponent(id) + '/', { method: 'GET' });
     },
-
-    /** PUT /api/quotations/{id}/ */
-    async updateQuotation(id, payload) {
-      if (API_CONFIG.useMock) {
-        payload.id = id;
-        return QuoteStore.upsertQuotation(payload);
-      }
+    updateQuotation(id, payload) {
       return request('/quotations/' + encodeURIComponent(id) + '/', { method: 'PUT', body: payload });
     },
-
-    /** POST /api/quotations/{id}/submit/ */
-    async submitQuotation(id) {
-      if (API_CONFIG.useMock) {
-        const updated = QuoteStore.setQuotationStatus(id, 'SENT');
-        if (updated) {
-          QuoteStore.addNotification({
-            title: updated.number + ' submitted',
-            message: 'Status changed to SENT (local demo).',
-            icon: 'bi-send-check-fill',
-            color: '#4f46e5'
-          });
-        }
-        return updated;
-      }
+    deleteQuotation(id) {
+      return request('/quotations/' + encodeURIComponent(id) + '/', { method: 'DELETE' });
+    },
+    submitQuotation(id) {
       return request('/quotations/' + encodeURIComponent(id) + '/submit/', { method: 'POST' });
     },
+    setQuotationStatus(id, status) {
+      return request('/quotations/' + encodeURIComponent(id) + '/status/', {
+        method: 'POST',
+        body: { status: status }
+      });
+    },
+    duplicateQuotation(id) {
+      return request('/quotations/' + encodeURIComponent(id) + '/duplicate/', { method: 'POST' });
+    },
+    getQuotationHistory(id) {
+      return request('/quotations/' + encodeURIComponent(id) + '/history/', { method: 'GET' });
+    },
 
-    /** POST /api/quotations/{id}/chat/ */
-    async sendChatMessage(id, promptText) {
-      if (API_CONFIG.useMock) {
-        // Delegated to QuoteAIChat mock interpreter inside ai_chat.js
-        return { mock: true, quotationId: id, prompt: promptText };
-      }
+    // AI endpoints (Groq server-side)
+    getAiStatus() {
+      return request('/ai/status/', { method: 'GET' });
+    },
+    sendChatMessage(id, promptText) {
       return request('/quotations/' + encodeURIComponent(id) + '/chat/', {
         method: 'POST',
         body: { message: promptText }
       });
     },
-
-    /** GET /api/quotations/{id}/chat/ */
-    async getChatHistory(id) {
-      if (API_CONFIG.useMock) {
-        return QuoteStore.getChatHistory(id);
-      }
+    getChatHistory(id) {
       return request('/quotations/' + encodeURIComponent(id) + '/chat/', { method: 'GET' });
     },
+    clearChatHistory(id) {
+      return request('/quotations/' + encodeURIComponent(id) + '/chat/', { method: 'DELETE' });
+    },
+    sendGlobalChatMessage(promptText) {
+      return request('/ai/chat/', { method: 'POST', body: { message: promptText } });
+    },
+    getGlobalChatHistory() {
+      return request('/ai/chat/', { method: 'GET' });
+    },
+    clearGlobalChatHistory() {
+      return request('/ai/chat/', { method: 'DELETE' });
+    },
+    generateQuotation(requirements, options) {
+      const opts = options || {};
+      return request('/ai/generate-quotation/', {
+        method: 'POST',
+        body: {
+          requirements: requirements,
+          allowEstimates: !!opts.allowEstimates,
+          saveDraft: !!opts.saveDraft
+        }
+      });
+    },
 
-    /** GET /api/quotations/{id}/export/ */
+    // Export & Files
     getExportPdfUrl(id) {
       return API_CONFIG.baseUrl + '/quotations/' + encodeURIComponent(id) + '/export/';
     },
-
-    /** POST /api/quotations/{id}/files/ */
-    async uploadFile(id, fileType, dataUrl, meta) {
-      if (API_CONFIG.useMock) {
-        const q = QuoteStore.getQuotation(id);
-        if (!q) return null;
-        if (fileType === 'logo') {
-          q.logoDataUrl = dataUrl;
-          q.logoMeta = meta;
-        } else if (fileType === 'signature') {
-          q.signatureDataUrl = dataUrl;
-          q.signatureMeta = meta;
-        }
-        return QuoteStore.upsertQuotation(q);
-      }
+    uploadFile(id, fileType, rawFile, saveAsDefault) {
       const formData = new FormData();
-      formData.append('type', fileType);
-      formData.append('file', meta && meta.rawFile ? meta.rawFile : dataUrl);
+      formData.append('kind', fileType);
+      formData.append('file', rawFile);
+      formData.append('saveAsDefault', saveAsDefault ? 'true' : 'false');
       return request('/quotations/' + encodeURIComponent(id) + '/files/', {
         method: 'POST',
         body: formData
       });
     },
+    deleteFile(id, fileType, saveAsDefault) {
+      const q = '?kind=' + encodeURIComponent(fileType) + (saveAsDefault ? '&saveAsDefault=true' : '');
+      return request('/quotations/' + encodeURIComponent(id) + '/files/' + q, {
+        method: 'DELETE'
+      });
+    },
 
-    /** GET /api/templates/ */
-    async getTemplates() {
-      if (API_CONFIG.useMock) {
-        return QuoteStore.getTemplates();
-      }
+    // Templates
+    getTemplates() {
       return request('/templates/', { method: 'GET' });
     }
   };
