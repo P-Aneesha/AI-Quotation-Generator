@@ -210,12 +210,42 @@
   async function exportUpdatedPdf() {
     await saveChanges(true);
     const sheet = document.getElementById('editA4Sheet');
+    try {
+      const res = await fetch(
+        QuotationAPI.getExportPdfUrl(draft.id),
+        {
+          credentials: 'same-origin'
+        }
+      );
+      if (
+        res.ok &&
+        (res.headers.get('content-type') || '').includes('application/pdf')
+
+      ){
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = (draft.number || 'quotation') + '-updated.pdf';
+        a.click();
+
+        URL.revokeObjectURL(url);
+
+        AppUI.toast('Updated PDF exported from server.', 'success');
+        return;
+      }
+    } catch (err) {
+      console.warn('Server PDF export failed:', err);
+  }
+
     if (window.DemoPdfExporter) {
       window.DemoPdfExporter.download(sheet, (draft.number || 'quotation') + '-updated');
     } else {
       window.print();
     }
   }
+  
 
   function bindEvents() {
     const fieldIds = [
