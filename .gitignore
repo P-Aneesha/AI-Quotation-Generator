@@ -15,3 +15,4 @@ backend/venv/
 media/
 staticfiles/
 RUN_WINDOWS.bat
+staticfiles/
