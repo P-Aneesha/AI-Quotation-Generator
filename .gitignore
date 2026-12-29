@@ -1,0 +1,17 @@
+db.sqlite3
+*.sqlite3
+
+__pycache__/
+*.py[cod]
+
+venv/
+.venv/
+backend/venv/
+
+.env
+.env.*
+!.env.example
+
+media/
+staticfiles/
+RUN_WINDOWS.bat
