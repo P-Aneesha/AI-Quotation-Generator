@@ -36,7 +36,12 @@ if not SECRET_KEY:
 
 DEBUG = env_bool("DEBUG", default=False)
 
-ALLOWED_HOSTS = env_list("ALLOWED_HOSTS", "127.0.0.1,localhost")
+ALLOWED_HOSTS = [
+    "localhost",
+    "127.0.0.1",
+    "ai-quotation-generator-coral.vercel.app",
+    "ai-quotation-generator-kte255w68-p-aneeshas-projects.vercel.app",
+]
 
 
 INSTALLED_APPS = [
